@@ -178,6 +178,8 @@ class TesteServicoRegistro(unittest.TestCase):
 
     def test_atualiza_registro_preserva_valores_anteriores_ausentes_e_estado(self) -> None:
         temporario = self._criar_temporario()
+        temporario.explicacao_ia = {"status": "parcial"}
+        self.sessao.commit()
         atualizado = self.servico.atualizarConsulta(
             temporario.id,
             self.usuario.id,
@@ -192,6 +194,7 @@ class TesteServicoRegistro(unittest.TestCase):
 
         self.assertEqual(atualizado.id, temporario.id)
         self.assertEqual(atualizado.status, StatusRegistro.TEMPORARIO)
+        self.assertIsNone(atualizado.explicacao_ia)
         self.assertEqual(atualizado.altitude_m, Decimal("900.250"))
         self.assertEqual(atualizado.declividade_percentual, Decimal("15.0"))
         self.assertEqual(atualizado.tipo_solo, "Latossolo")

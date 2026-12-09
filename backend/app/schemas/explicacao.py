@@ -1,4 +1,5 @@
 
+import uuid
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -32,6 +33,10 @@ class ConsultaGeoespacial(SchemaBase):
 
 class ExplicacaoRequest(SchemaBase):
     consulta: ConsultaGeoespacial
+
+
+class GerarExplicacaoRegistroRequest(SchemaBase):
+    registro_id: uuid.UUID
 
 
 class ReferenciaTecnica(SchemaBase):

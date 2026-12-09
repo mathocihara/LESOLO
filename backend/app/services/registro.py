@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from sqlalchemy import select
@@ -76,6 +76,7 @@ class ServicoRegistro:
         statusConsulta: str = "COMPLETA",
         dadosAusentes: list[str] | None = None,
         falhasFontes: list[str] | None = None,
+        foraAreaMonitorada: bool | None = None,
     ) -> RegistroConsulta:
         self._validar_uuid(usuarioId, "Usuário")
         latitude_validada = self._validar_coordenada(latitude, -90, 90, "latitude")
@@ -99,6 +100,7 @@ class ServicoRegistro:
                 dados_ausentes=list(dadosAusentes or []),
                 falhas_fontes=list(falhasFontes or []),
                 dados_desatualizados=[],
+                fora_area_monitorada=foraAreaMonitorada,
             )
             registro = self._repositorio.salvar(registro)
             self._sessao.commit()
@@ -132,6 +134,7 @@ class ServicoRegistro:
         statusConsulta: str,
         dadosAusentes: list[str],
         falhasFontes: list[str],
+        foraAreaMonitorada: bool | None = None,
     ) -> RegistroConsulta:
         self._validar_uuid(registroId, "Registro")
         self._validar_uuid(usuarioId, "Usuário")
@@ -172,6 +175,9 @@ class ServicoRegistro:
             registro.dados_ausentes = sorted(ausentes)
             registro.falhas_fontes = sorted(set(falhasFontes))
             registro.dados_desatualizados = desatualizados
+            registro.explicacao_ia = None
+            if foraAreaMonitorada is not None:
+                registro.fora_area_monitorada = foraAreaMonitorada
             if registro.status == StatusRegistro.TEMPORARIO:
                 registro.data_expiracao = dataConsulta + self._prazo_expiracao_temporario
             self._sessao.commit()

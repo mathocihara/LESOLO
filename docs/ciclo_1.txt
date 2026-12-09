@@ -1,0 +1,186 @@
+# PLANEJAMENTO DE EXECUÇÃO — CICLO 1 LESOLO
+
+## 1. Objetivo
+
+Consolidar e corrigir a versão atual do LESOLO, garantindo que as funcionalidades existentes e as implementações iniciadas estejam de acordo com o documento oficial `LESOLO_Requisitos_versao_final.docx`.
+
+O ciclo deverá priorizar a estabilidade do sistema, a integridade dos dados, a correção das funcionalidades e a validação por testes.
+
+## 2. Referências oficiais
+
+- Documento de requisitos: `LESOLO_Requisitos_versao_final.docx`.
+- Relatório técnico anterior: `RELATORIO_CONCLUSAO_LESOLO.md`, de 26/11/2026.
+- Código-fonte atual do projeto LESOLO.
+
+O documento de requisitos é a referência normativa. Os relatórios anteriores são evidências do estado de implementação, não substituindo o comportamento especificado.
+
+Não será exigida matriz de rastreabilidade nesta etapa.
+
+## 3. Estratégia de execução
+
+O ciclo será organizado em blocos de atividades relacionadas.
+
+Cada bloco deverá:
+1. Ter seu escopo definido antes da execução.
+2. Preservar as funcionalidades existentes.
+3. Identificar os arquivos e componentes que precisam de alteração.
+4. Implementar as correções necessárias.
+5. Executar testes relacionados às alterações.
+6. Apresentar um relatório técnico de execução.
+7. Ser avaliado antes do início do bloco seguinte.
+
+As atividades serão agrupadas para reduzir fragmentação e evitar alterações repetidas nos mesmos componentes.
+
+## 4. Blocos de execução
+
+### BLOCO 1 — Banco de dados, ambiente de testes e relatos de erros
+
+**Prioridade: primeira execução.**
+
+Objetivo: garantir a integridade da estrutura de dados e concluir o fluxo de relatos de erros.
+
+Atividades:
+
+- Preparar o ambiente existente para executar os testes do backend, resolvendo as dependências ausentes sem atualizar desnecessariamente as versões.
+- Verificar a conexão com PostgreSQL e PostGIS.
+- Conferir o estado das migrações do Alembic.
+- Revisar a migração `d2e3f4a5b6c7`, responsável pela tabela `relatos_problema`.
+- Verificar a compatibilidade da migração com as tabelas e os relacionamentos existentes.
+- Aplicar a migração somente após revisão, confirmação do ambiente correto e proteção dos dados existentes.
+- Validar a criação e persistência dos relatos.
+- Validar os campos obrigatórios, a categoria, a página ou funcionalidade e a descrição.
+- Verificar o vínculo do relato com o usuário autenticado e a data registrada pelo servidor.
+- Implementar e validar a restrição de acesso administrativo aos relatos exclusivamente pelo gestor, conforme RF38 e RN12.07.
+- Verificar que usuários comuns não conseguem consultar relatos de terceiros nem acessar operações administrativas.
+
+**Critérios de conclusão:**
+- Ambiente de testes do backend funcional.
+- Migrações consistentes e aplicadas no ambiente autorizado.
+- Persistência dos relatos validada.
+- Autorização do gestor implementada e testada.
+- Testes relacionados aprovados.
+- Relatório de execução entregue.
+
+### BLOCO 2 — Integração da Inteligência Artificial
+
+Objetivo: corrigir e consolidar o fluxo de interpretação da IA.
+
+Atividades:
+
+- Investigar a comunicação entre frontend, backend, geoprocessamento, catálogo RAG e serviço de IA.
+- Corrigir falhas na obtenção dos dados e no envio do contexto à IA.
+- Verificar a correspondência entre os atributos geográficos e as referências do catálogo.
+- Garantir que os dados ausentes não sejam inventados.
+- Implementar ou corrigir o armazenamento textual da interpretação no registro.
+- Garantir que a abertura de um registro utilize a resposta já armazenada.
+- Disponibilizar a geração manual da interpretação quando ainda não existir resposta.
+- Garantir que a geração dependa de internet e da obtenção dos dados geográficos.
+- Substituir ou remover a interpretação anterior quando os dados do registro forem atualizados, conforme RN08.05.
+
+**Critérios de conclusão:**
+- Integração ponta a ponta validada.
+- Interpretação armazenada e recuperada corretamente.
+- Ausência de novas chamadas automáticas quando já existe resposta.
+- Tratamento adequado de falhas e dados ausentes.
+- Testes de integração aprovados.
+
+### BLOCO 3 — Relatórios PDF e compartilhamento
+
+Objetivo: concluir a geração e a disponibilização dos relatórios.
+
+Atividades:
+
+- Revisar a implementação atual de impressão pelo navegador.
+- Implementar a obtenção efetiva do arquivo PDF.
+- Garantir a seleção de registros temporários concluídos e permanentes.
+- Incluir coordenadas, data, dados geográficos disponíveis, identificação de resultados parciais e interpretação da IA quando disponível.
+- Utilizar os dados armazenados, sem executar novamente a consulta geoespacial.
+- Implementar compartilhamento pelos recursos compatíveis com o dispositivo ou navegador.
+- Oferecer alternativa para obter e compartilhar externamente o arquivo.
+- Informar que a geração exige conexão com a internet.
+- Impedir geração de PDF para consultas pendentes.
+
+**Critérios de conclusão:**
+- PDF gerado corretamente.
+- Conteúdo compatível com RN11.
+- Compartilhamento validado nos ambientes compatíveis.
+- Alternativa de obtenção do arquivo disponível.
+- Testes de geração e conteúdo aprovados.
+
+### BLOCO 4 — Mapa e validação geográfica
+
+Objetivo: consolidar a apresentação geográfica e validar os dados utilizados nas consultas.
+
+Atividades:
+
+- Validar o mapa OpenStreetMap.
+- Verificar o posicionamento dos marcadores pelas coordenadas consultadas.
+- Validar a abertura de registros históricos no mapa.
+- Conferir o comportamento em desktop e dispositivos móveis.
+- Verificar a atribuição e a identificação da fonte cartográfica.
+- Conferir os arquivos geoespaciais utilizados pelo projeto.
+- Avaliar a cobertura geográfica efetiva dos arquivos na região de Toledo, Cascavel, Santa Helena e municípios adjacentes.
+- Confirmar o comportamento para coordenadas fora da área monitorada.
+- Diferenciar ausência de dados em uma camada de localização fora da cobertura.
+
+**Critérios de conclusão:**
+- Mapa validado.
+- Marcadores compatíveis com as coordenadas.
+- Registros históricos apresentados corretamente.
+- Cobertura geoespacial conferida.
+- Tratamento das situações fora da área validado.
+
+### BLOCO 5 — Consolidação e aceitação do Ciclo 1
+
+Objetivo: verificar o funcionamento conjunto das funcionalidades consolidadas.
+
+Atividades:
+
+- Executar testes automatizados do frontend e backend.
+- Executar testes de integração com banco e serviços geográficos.
+- Validar os fluxos principais de autenticação e consulta.
+- Verificar histórico e persistência dos registros.
+- Validar interpretação da IA e reutilização da resposta.
+- Validar relatórios PDF.
+- Validar mapa.
+- Executar testes de regressão nas funcionalidades modificadas.
+- Registrar falhas remanescentes e corrigir os problemas pertencentes ao escopo do ciclo.
+- Produzir relatório final de conclusão.
+
+**Critérios de conclusão:**
+- Funcionalidades do escopo validadas.
+- Testes executados e documentados.
+- Falhas críticas corrigidas.
+- Nenhuma regressão conhecida sem registro e avaliação.
+- Relatório de conclusão do Ciclo 1 entregue.
+
+## 5. Funcionalidades que não serão implementadas integralmente neste ciclo
+
+Embora estejam presentes na especificação oficial, as seguintes atividades ficam reservadas aos ciclos posteriores:
+
+- Armazenamento local completo dos registros.
+- Consulta e exclusão de registros sem internet.
+- Registro de novas consultas offline.
+- Sincronização entre web e celular.
+- Resolução de conflitos entre dispositivos.
+- Processamento automático das operações pendentes.
+- Auditoria completa de acessibilidade.
+
+O suporte básico de PWA já existente será preservado. Sua validação não representa a conclusão de todos os requisitos de funcionamento offline e sincronização.
+
+## 6. Diretrizes obrigatórias
+
+- Não reimplementar funcionalidades que já funcionam.
+- Não alterar requisitos aprovados sem autorização.
+- Não modificar o banco sem revisão e autorização.
+- Não executar migrações sem verificar o ambiente e a integridade dos dados.
+- Não considerar uma funcionalidade concluída somente pela existência de código.
+- Diferenciar testes aprovados, reprovados e não executados.
+- Preservar dados existentes e relacionamentos.
+- Não antecipar o escopo dos ciclos posteriores.
+
+## 7. Encerramento
+
+O Ciclo 1 será considerado concluído após a execução dos cinco blocos, a validação dos critérios de aceitação e a entrega do relatório final.
+
+O próximo ciclo somente deverá começar após a avaliação e aprovação do encerramento deste.

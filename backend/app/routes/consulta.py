@@ -22,8 +22,8 @@ router = APIRouter(prefix="/api/consultas", tags=["Consultas Geoespaciais"])
 
 
 class CoordenadaRequest(BaseModel):
-    latitude: float = Field(ge=-90, le=90)
-    longitude: float = Field(ge=-180, le=180)
+    latitude: float = Field(ge=-90, le=0)
+    longitude: float = Field(ge=-180, le=0)
     acao_repeticao: Literal["NOVO", "ATUALIZAR"] | None = None
     registro_id: uuid.UUID | None = None
 
@@ -78,6 +78,12 @@ def realizar_consulta(
                 )
 
         resultado = consultar_coordenada(dados.latitude, dados.longitude)
+        if resultado.get("fora_area_monitorada") is True:
+            return {
+                **resultado,
+                "status": None,
+                "data_consulta": None,
+            }
         geografia = DadosGeograficos(
             mde=Decimal(str(resultado["altitude_m"])) if resultado["altitude_m"] is not None else None,
             declividade=Decimal(str(resultado["declividade_percentual"]))
@@ -98,6 +104,7 @@ def realizar_consulta(
                 statusConsulta=resultado["status_consulta"],
                 dadosAusentes=resultado["dados_ausentes"],
                 falhasFontes=resultado["falhas_fontes"],
+                foraAreaMonitorada=resultado.get("fora_area_monitorada"),
             )
         else:
             registro = servico_registro.criarTemporario(
@@ -109,6 +116,7 @@ def realizar_consulta(
                 statusConsulta=resultado["status_consulta"],
                 dadosAusentes=resultado["dados_ausentes"],
                 falhasFontes=resultado["falhas_fontes"],
+                foraAreaMonitorada=resultado.get("fora_area_monitorada"),
             )
         resposta = {
             **resultado,
@@ -118,6 +126,9 @@ def realizar_consulta(
             "dados_ausentes": registro.dados_ausentes,
             "falhas_fontes": registro.falhas_fontes,
             "dados_desatualizados": registro.dados_desatualizados,
+            "explicacao_ia": registro.explicacao_ia,
+            "fora_area_monitorada": registro.fora_area_monitorada,
+            "data_consulta": registro.data_consulta.isoformat(),
         }
         resposta.update({
             "altitude_m": float(registro.altitude_m) if registro.altitude_m is not None else None,

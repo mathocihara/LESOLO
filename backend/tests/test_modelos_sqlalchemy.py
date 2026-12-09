@@ -33,6 +33,7 @@ class TesteModelosSQLAlchemy(unittest.TestCase):
                 "tokens_redefinicao_senha",
                 "registros_consulta",
                 "preferencias_usuario",
+                "relatos_problema",
             },
         )
 

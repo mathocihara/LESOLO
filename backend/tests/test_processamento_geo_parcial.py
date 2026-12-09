@@ -8,7 +8,7 @@ class TesteConsultaGeograficaParcial(unittest.TestCase):
     def _consultar(self, raster, vetorial):
         with patch.object(processamento_geo, "consultar_raster", side_effect=raster), patch.object(
             processamento_geo, "consultar_gpkg", side_effect=vetorial
-        ):
+        ), patch.object(processamento_geo, "_esta_fora_area_monitorada", return_value=False):
             return processamento_geo.consultar_coordenada(-25.0, -49.0)
 
     def test_todas_as_fontes_retorna_consulta_completa(self):
@@ -52,6 +52,33 @@ class TesteConsultaGeograficaParcial(unittest.TestCase):
         self.assertEqual(resultado["status_consulta"], "SEM_RESULTADOS")
         self.assertEqual(len(resultado["falhas_fontes"]), 4)
         self.assertTrue(all(resultado[campo] is None for campo in resultado["falhas_fontes"]))
+
+    def test_ponto_fora_da_cobertura_nao_consulta_fontes_maiores(self):
+        with patch.object(processamento_geo, "_esta_fora_area_monitorada", return_value=True), patch.object(
+            processamento_geo, "consultar_raster"
+        ) as raster, patch.object(processamento_geo, "consultar_gpkg") as vetorial:
+            resultado = processamento_geo.consultar_coordenada(-25.4, -52.4)
+
+        self.assertTrue(resultado["fora_area_monitorada"])
+        self.assertEqual(resultado["status_consulta"], "SEM_RESULTADOS")
+        self.assertEqual(len(resultado["dados_ausentes"]), 4)
+        self.assertEqual(resultado["falhas_fontes"], [])
+        self.assertTrue(all(resultado[campo] is None for campo in (
+            "altitude_m", "declividade_percentual", "tipo_solo", "aptidao_agricola"
+        )))
+        raster.assert_not_called()
+        vetorial.assert_not_called()
+
+    def test_rasterio_usa_base_proj_compativel_no_ambiente_local(self):
+        from app.config.settings import ALTITUDE_PATH
+
+        altitude = processamento_geo.consultar_raster(
+            ALTITUDE_PATH,
+            -24.724,
+            -53.743,
+        )
+
+        self.assertIsNotNone(altitude)
 
 
 if __name__ == "__main__":

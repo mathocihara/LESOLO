@@ -7,6 +7,7 @@ from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.registro_consulta import StatusRegistro
+from app.schemas.explicacao import ExplicacaoResponse
 
 
 class RegistroHistoricoResponse(BaseModel):
@@ -27,6 +28,8 @@ class RegistroHistoricoResponse(BaseModel):
     dados_ausentes: list[str] = Field(default_factory=list)
     falhas_fontes: list[str] = Field(default_factory=list)
     dados_desatualizados: list[str] = Field(default_factory=list)
+    explicacao_ia: ExplicacaoResponse | None = None
+    fora_area_monitorada: bool | None = None
 
 
 class ExclusaoHistoricoResponse(BaseModel):

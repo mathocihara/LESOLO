@@ -96,6 +96,8 @@ class RegistroConsulta(Base):
     dados_desatualizados: Mapped[list[str]] = mapped_column(
         JSON, nullable=False, default=list, server_default="[]"
     )
+    explicacao_ia: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    fora_area_monitorada: Mapped[bool | None] = mapped_column(nullable=True)
 
     usuario: Mapped[Usuario] = relationship(back_populates="registros_consulta")
 

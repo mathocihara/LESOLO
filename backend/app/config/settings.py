@@ -38,6 +38,7 @@ class Settings(BaseSettings):
 
     # Banco de dados
     DATABASE_URL: str | None = None
+    GESTOR_EMAIL: str | None = None
     SESSION_TTL_SECONDS: int = Field(default=86400, ge=1)
 
     # Inteligencia artificial

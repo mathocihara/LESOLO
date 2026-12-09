@@ -1,4 +1,4 @@
-export function LeafIcon({ size = 24, color = '#4BE277' }) {
+export function LeafIcon({ size = 24, color = 'var(--primary-light)' }) {
   return (
     <svg
       width={size}
@@ -109,7 +109,7 @@ export function ArrowRightIcon({ size = 16, color = 'currentColor' }) {
   )
 }
 
-export function AlertIcon({ size = 14, color = '#FFB4AB' }) {
+export function AlertIcon({ size = 14, color = 'var(--error)' }) {
   return (
     <svg
       width={size}

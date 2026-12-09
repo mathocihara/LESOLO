@@ -1,4 +1,7 @@
-const API_URL = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '')
+const API_URL = (
+  import.meta.env?.VITE_API_URL ||
+  (import.meta.env?.DEV ? 'http://127.0.0.1:8000' : '')
+).replace(/\/+$/, '')
 
 function errorMessage(payload, status) {
   const detail = payload?.detail
@@ -52,3 +55,4 @@ export const excluirRegistro = (id) => apiRequest(`/api/historico/${id}`, { meth
 export const excluirHistorico = () => apiRequest('/api/historico', { method: 'DELETE' })
 export const obterPreferencias = () => apiRequest('/api/preferencias')
 export const atualizarPreferencias = (body) => apiRequest('/api/preferencias', { method: 'PUT', body })
+export const enviarRelato = (body) => apiRequest('/api/relatos', { method: 'POST', body })

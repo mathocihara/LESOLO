@@ -1,0 +1,16 @@
+{
+  "navigationFallback": {
+    "rewrite": "/index.html",
+    "exclude": [
+      "/assets/*",
+      "/api/*",
+      "/*.css",
+      "/*.ico",
+      "/*.js",
+      "/*.json",
+      "/*.png",
+      "/*.svg",
+      "/*.webmanifest"
+    ]
+  }
+}

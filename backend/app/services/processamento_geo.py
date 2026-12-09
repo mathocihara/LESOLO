@@ -1,5 +1,7 @@
 
 import logging
+from functools import lru_cache
+from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
@@ -24,6 +26,68 @@ from app.config.settings import (
 CAMPO_SOLO = "legenda"
 CAMPO_APTIDAO = "Simb_Apt"
 logger = logging.getLogger(__name__)
+_CAMPOS_GEOGRAFICOS = (
+    "altitude_m",
+    "declividade_percentual",
+    "tipo_solo",
+    "aptidao_agricola",
+)
+
+
+@lru_cache(maxsize=1)
+def _limites_area_monitorada():
+    """Calcula o envelope comum das camadas raster e de aptidão em WGS84."""
+    proj_data = Path(rasterio.__file__).resolve().parent / "proj_data"
+    limites = []
+    try:
+        for caminho in (ALTITUDE_PATH, DECLIVIDADE_PATH):
+            with rasterio.Env(PROJ_LIB=str(proj_data)):
+                with rasterio.open(caminho) as fonte:
+                    if fonte.crs is None:
+                        return None
+                    if fonte.crs.is_geographic:
+                        bounds = fonte.bounds
+                    else:
+                        from rasterio.warp import transform_bounds
+
+                        bounds = transform_bounds(
+                            fonte.crs,
+                            "EPSG:4326",
+                            *fonte.bounds,
+                            densify_pts=21,
+                        )
+                    limites.append(tuple(float(valor) for valor in bounds))
+
+        if aptidao_gdf is not None and not aptidao_gdf.empty:
+            aptidao_area = aptidao_gdf
+            if aptidao_area.crs is not None and not aptidao_area.crs.is_geographic:
+                aptidao_area = aptidao_area.to_crs("EPSG:4326")
+            limites.append(tuple(float(valor) for valor in aptidao_area.total_bounds))
+    except Exception as erro:
+        logger.warning(
+            "Não foi possível determinar a cobertura geográfica (%s).",
+            type(erro).__name__,
+        )
+        return None
+
+    if not limites:
+        return None
+    envelope = (
+        max(item[0] for item in limites),
+        max(item[1] for item in limites),
+        min(item[2] for item in limites),
+        min(item[3] for item in limites),
+    )
+    return envelope if envelope[0] <= envelope[2] and envelope[1] <= envelope[3] else None
+
+
+def _esta_fora_area_monitorada(latitude, longitude):
+    limites = _limites_area_monitorada()
+    if limites is None:
+        # Sem limites confiáveis, não classifique falta de dados como ponto externo.
+        return False
+    xmin, ymin, xmax, ymax = limites
+    return not (xmin <= longitude <= xmax and ymin <= latitude <= ymax)
 
 
 # ==========================================
@@ -50,31 +114,33 @@ aptidao_gdf = _carregar_gpkg(APTIDAO_PATH, "aptidao_agricola")
 # ==========================================
 
 def consultar_raster(caminho, latitude, longitude):
+    # O ambiente Windows pode definir PROJ_LIB para a instalação do PostGIS,
+    # cuja base pode ser incompatível com o GDAL empacotado pelo Rasterio.
+    proj_data = Path(rasterio.__file__).resolve().parent / "proj_data"
+    with rasterio.Env(PROJ_LIB=str(proj_data)):
+        with rasterio.open(caminho) as src:
+            if src.crs is None:
+                raise ValueError(
+                    "O raster nao possui sistema de referencia definido."
+                )
 
-    with rasterio.open(caminho) as src:
-
-        if src.crs is None:
-            raise ValueError(
-                "O raster nao possui sistema de referencia definido."
+            x, y = transform(
+                "EPSG:4326",
+                src.crs,
+                [longitude],
+                [latitude]
             )
 
-        x, y = transform(
-            "EPSG:4326",
-            src.crs,
-            [longitude],
-            [latitude]
-        )
+            valores = next(
+                src.sample([(x[0], y[0])], masked=True)
+            )
 
-        valores = next(
-            src.sample([(x[0], y[0])], masked=True)
-        )
+            valor = valores[0]
 
-        valor = valores[0]
+            if np.ma.is_masked(valor) or pd.isna(valor):
+                return None
 
-        if np.ma.is_masked(valor) or pd.isna(valor):
-            return None
-
-        return float(valor)
+            return float(valor)
 
 
 # ==========================================
@@ -132,6 +198,17 @@ def consultar_coordenada(latitude, longitude):
     if not -180 <= longitude <= 180:
         raise ValueError("Longitude deve estar entre -180 e 180.")
 
+    if _esta_fora_area_monitorada(latitude, longitude):
+        return {
+            "latitude": latitude,
+            "longitude": longitude,
+            **{campo: None for campo in _CAMPOS_GEOGRAFICOS},
+            "status_consulta": "SEM_RESULTADOS",
+            "dados_ausentes": list(_CAMPOS_GEOGRAFICOS),
+            "falhas_fontes": [],
+            "fora_area_monitorada": True,
+        }
+
     fontes = {
         "altitude_m": lambda: consultar_raster(ALTITUDE_PATH, latitude, longitude),
         "declividade_percentual": lambda: consultar_raster(DECLIVIDADE_PATH, latitude, longitude),
@@ -159,5 +236,6 @@ def consultar_coordenada(latitude, longitude):
         "status_consulta": estado,
         "dados_ausentes": ausentes,
         "falhas_fontes": falhas,
+        "fora_area_monitorada": False,
     })
     return resultado

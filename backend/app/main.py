@@ -9,6 +9,7 @@ from app.routes.consulta import router as consultas_router
 from app.routes.explicacao import router as explicacao_router
 from app.routes.historico import router as historico_router
 from app.routes.preferencias import router as preferencias_router
+from app.routes.relatos import router as relatos_router
 from app.routes.usuario import router as usuarios_router
 
 from app.config.settings import settings
@@ -104,3 +105,4 @@ app.include_router(explicacao_router)
 app.include_router(usuarios_router)
 app.include_router(historico_router)
 app.include_router(preferencias_router)
+app.include_router(relatos_router)

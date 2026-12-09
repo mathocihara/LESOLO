@@ -59,6 +59,19 @@ def obter_sessao_autenticada(
     return sessao
 
 
+def obter_sessao_gestor(
+    sessao: Sessao = Depends(obter_sessao_autenticada),
+) -> Sessao:
+    """Restringe operações administrativas ao e-mail de gestor configurado."""
+    email_gestor = (settings.GESTOR_EMAIL or "").strip().casefold()
+    if not email_gestor or sessao.usuario.email.strip().casefold() != email_gestor:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Acesso restrito ao gestor.",
+        )
+    return sessao
+
+
 def _erro_sessao_invalida(response: Response) -> HTTPException:
     response.delete_cookie(
         key=NOME_COOKIE_SESSAO,

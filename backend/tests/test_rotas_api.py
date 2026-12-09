@@ -17,13 +17,14 @@ from sqlalchemy.pool import StaticPool
 from app.config.settings import Settings, settings
 from app.database.conexao import Base, obter_sessao
 from app.main import app
-from app.models import DadosGeograficos, Sessao, StatusRegistro
+from app.models import DadosGeograficos, RelatoProblema, Sessao, StatusRegistro
 from app.repositories.usuario_repositorio import UsuarioRepositorio
 from app.services.registro import ServicoRegistro
 from app.services.preferencias_usuario import ServicoPreferenciasUsuario
 from app.models.registro_consulta import RegistroConsulta
 from app.models.preferencia_usuario import PreferenciaUsuario
 from app.routes.dependencias import NOME_COOKIE_SESSAO
+from app.schemas.explicacao import ExplicacaoResponse
 
 
 class _RespostaASGI:
@@ -295,10 +296,188 @@ class TesteRotasAPI(unittest.TestCase):
     def test_acesso_sem_autenticacao_e_rotas_existentes(self) -> None:
         self.assertEqual(self.cliente.get("/api/historico").status_code, 401)
         self.assertEqual(self.cliente.get("/api/preferencias").status_code, 401)
+        self.assertEqual(self.cliente.get("/api/relatos").status_code, 401)
+        self.assertEqual(
+            self.cliente.post("/api/explicacao", {"registro_id": str(uuid.uuid4())}).status_code,
+            401,
+        )
 
         caminhos = app.openapi()["paths"]
         self.assertIn("/api/consultas/consultar", caminhos)
         self.assertIn("/api/explicacao", caminhos)
+
+    def test_interpretacao_e_armazenada_reutilizada_e_aberta_do_historico(self) -> None:
+        email = "interpretacao@example.test"
+        self._cadastro_e_login(self.cliente, email)
+        registro = self._criar_registro(
+            email,
+            StatusRegistro.TEMPORARIO,
+            datetime.now(timezone.utc),
+        )
+        resposta_ia = ExplicacaoResponse(
+            status="concluida",
+            explicacao={
+                "dados_recebidos": "Aptidão A1.",
+                "interpretacao_aptidao": "A legenda local descreve A1.",
+                "relacao_variaveis_geoespaciais": "Sem relação causal inferida.",
+                "implicacoes_praticas": "A legenda informa níveis de manejo.",
+                "limitacoes": "Não informa culturas ou produtividade.",
+            },
+            referencias=[],
+            avisos=[],
+        )
+
+        with patch("app.routes.explicacao.gerar_explicacao", return_value=resposta_ia) as gerar:
+            primeira = self.cliente.post("/api/explicacao", {"registro_id": str(registro.id)})
+            segunda = self.cliente.post("/api/explicacao", {"registro_id": str(registro.id)})
+
+        self.assertEqual(primeira.status_code, 200, primeira.json())
+        self.assertEqual(segunda.status_code, 200, segunda.json())
+        self.assertEqual(gerar.call_count, 1)
+        with self.fabrica_sessoes() as sessao:
+            salvo = sessao.get(RegistroConsulta, registro.id)
+            self.assertEqual(salvo.explicacao_ia, resposta_ia.model_dump(mode="json"))
+
+        aberto = self.cliente.get(f"/api/historico/{registro.id}")
+        self.assertEqual(aberto.status_code, 200, aberto.json())
+        self.assertEqual(aberto.json()["explicacao_ia"], primeira.json())
+
+    def test_interpretacao_nao_acessa_registro_de_outra_conta(self) -> None:
+        email_proprietario = "interpretacao-proprietario@example.test"
+        self._cadastro_e_login(self.cliente, email_proprietario)
+        registro = self._criar_registro(
+            email_proprietario,
+            StatusRegistro.TEMPORARIO,
+            datetime.now(timezone.utc),
+        )
+        outro_cliente = _ClienteASGI(app)
+        self._cadastro_e_login(outro_cliente, "interpretacao-outro@example.test")
+
+        with patch("app.routes.explicacao.gerar_explicacao") as gerar:
+            resposta = outro_cliente.post(
+                "/api/explicacao", {"registro_id": str(registro.id)}
+            )
+
+        self.assertEqual(resposta.status_code, 404)
+        gerar.assert_not_called()
+
+    def test_consulta_fora_da_cobertura_nao_cria_registro(self) -> None:
+        self._cadastro_e_login(self.cliente, "fora-cobertura@example.test")
+        resultado_externo = {
+            "latitude": -25.4,
+            "longitude": -52.4,
+            "altitude_m": None,
+            "declividade_percentual": None,
+            "tipo_solo": None,
+            "aptidao_agricola": None,
+            "status_consulta": "SEM_RESULTADOS",
+            "dados_ausentes": [
+                "altitude_m", "declividade_percentual", "tipo_solo", "aptidao_agricola"
+            ],
+            "falhas_fontes": [],
+            "fora_area_monitorada": True,
+        }
+        with patch("app.routes.consulta.consultar_coordenada", return_value=resultado_externo):
+            resposta = self.cliente.post(
+                "/api/consultas/consultar",
+                {"latitude": -25.4, "longitude": -52.4},
+            )
+
+        self.assertEqual(resposta.status_code, 200, resposta.json())
+        self.assertTrue(resposta.json()["fora_area_monitorada"])
+        self.assertNotIn("id", resposta.json())
+        historico = self.cliente.get("/api/historico?status=TEMPORARIO")
+        self.assertEqual(historico.status_code, 200)
+        self.assertEqual(historico.json(), [])
+
+    def test_consulta_valida_limites_e_preserva_coordenadas_no_encaminhamento(self) -> None:
+        self._cadastro_e_login(self.cliente, "limites-coordenadas@example.test")
+        with patch("app.routes.consulta.consultar_coordenada") as geo:
+            for latitude, longitude in [(-24.724123789, -49.270123456), (0, 0), (-90, -180)]:
+                geo.reset_mock()
+                geo.return_value = {
+                    "latitude": latitude,
+                    "longitude": longitude,
+                    "altitude_m": None,
+                    "declividade_percentual": None,
+                    "tipo_solo": None,
+                    "aptidao_agricola": None,
+                    "status_consulta": "SEM_RESULTADOS",
+                    "dados_ausentes": [
+                        "altitude_m", "declividade_percentual", "tipo_solo", "aptidao_agricola"
+                    ],
+                    "falhas_fontes": [],
+                    "fora_area_monitorada": True,
+                }
+                resposta = self.cliente.post(
+                    "/api/consultas/consultar",
+                    {"latitude": latitude, "longitude": longitude},
+                )
+                self.assertEqual(resposta.status_code, 200, resposta.json())
+                geo.assert_called_once_with(latitude, longitude)
+                self.assertEqual(resposta.json()["latitude"], latitude)
+                self.assertEqual(resposta.json()["longitude"], longitude)
+
+    def test_consulta_rejeita_coordenadas_fora_dos_limites_e_payload_invalido(self) -> None:
+        self._cadastro_e_login(self.cliente, "coordenadas-invalidas@example.test")
+        entradas_invalidas = [
+            {"latitude": -91, "longitude": -49},
+            {"latitude": 1, "longitude": -49},
+            {"latitude": -24, "longitude": -181},
+            {"latitude": -24, "longitude": 1},
+            {"latitude": "", "longitude": -49},
+            {"latitude": -24, "longitude": ""},
+            {"latitude": "norte", "longitude": -49},
+            {"latitude": -24, "longitude": "oeste"},
+            {"longitude": -49},
+            {"latitude": -24},
+            {},
+        ]
+        with patch("app.routes.consulta.consultar_coordenada") as geo:
+            for entrada in entradas_invalidas:
+                with self.subTest(entrada=entrada):
+                    resposta = self.cliente.post("/api/consultas/consultar", entrada)
+                    self.assertEqual(resposta.status_code, 422, resposta.json())
+            geo.assert_not_called()
+
+    def test_relato_persiste_dados_e_consulta_administrativa_exige_gestor(self) -> None:
+        self._cadastro_e_login(self.cliente, "relato-usuario@example.test")
+        payload = {
+            "categoria": "Erro",
+            "pagina": "Consulta",
+            "descricao": "O resultado não carregou na tela.",
+        }
+        criado = self.cliente.post("/api/relatos", payload)
+        self.assertEqual(criado.status_code, 201, criado.json())
+        self.assertIsNotNone(criado.json()["data_relato"])
+
+        with self.fabrica_sessoes() as sessao:
+            relato = sessao.get(RelatoProblema, uuid.UUID(criado.json()["id"]))
+            usuario = UsuarioRepositorio(sessao).buscar_por_email("relato-usuario@example.test")
+            self.assertEqual(relato.usuario_id, usuario.id)
+            self.assertEqual(relato.categoria, payload["categoria"])
+            self.assertEqual(relato.pagina, payload["pagina"])
+            self.assertEqual(relato.descricao, payload["descricao"])
+            self.assertIsNotNone(relato.data_relato)
+
+        with patch.object(settings, "GESTOR_EMAIL", "gestor@example.test"):
+            self.assertEqual(self.cliente.get("/api/relatos").status_code, 403)
+
+            cliente_gestor = _ClienteASGI(app)
+            self._cadastro_e_login(cliente_gestor, "gestor@example.test")
+            consulta = cliente_gestor.get("/api/relatos")
+
+        self.assertEqual(consulta.status_code, 200, consulta.json())
+        self.assertEqual(len(consulta.json()), 1)
+        self.assertEqual(consulta.json()[0]["id"], criado.json()["id"])
+
+    def test_relato_rejeita_campos_invalidos(self) -> None:
+        self._cadastro_e_login(self.cliente, "relato-invalido@example.test")
+        resposta = self.cliente.post(
+            "/api/relatos",
+            {"categoria": "Erro", "pagina": "Consulta", "descricao": "curto"},
+        )
+        self.assertEqual(resposta.status_code, 422, resposta.json())
 
     def test_consulta_repetida_permite_criar_atualizar_e_isola_usuarios(self) -> None:
         self._cadastro_e_login(self.cliente, "repetida-um@example.test")

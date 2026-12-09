@@ -154,9 +154,10 @@ def _reconciliar_resposta(
         titulos_incluidos.add(referencia_aptidao_canonica["titulo"])
 
     if referencias_recuperadas and not referencias_validas:
-        raise ValueError(
-            "O modelo não vinculou a explicação a nenhuma referência recuperada."
-        )
+        # O modelo pode omitir a lista de referências. Nesse caso, associe as
+        # referências canônicas já recuperadas pelo sistema, sem aceitar títulos
+        # inventados ou depender do texto livre do modelo.
+        referencias_validas = list(referencias_recuperadas)
 
     avisos = list(dict.fromkeys(
         aviso.strip()

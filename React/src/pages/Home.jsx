@@ -9,7 +9,10 @@ import EditarConta from './EditarConta.jsx'
 import FecharConta from './FecharConta.jsx'
 import Perfil from './Perfil.jsx'
 import { consultarCoordenada, solicitarExplicacao } from '../services/consultas.js'
-import { listarHistorico, salvarRegistro, excluirRegistro, obterPreferencias, atualizarPreferencias, excluirHistorico } from '../services/api.js'
+import { listarHistorico, obterRegistro, salvarRegistro, excluirRegistro, obterPreferencias, atualizarPreferencias, excluirHistorico, enviarRelato } from '../services/api.js'
+import { obterLocalizacaoAtual } from '../services/geolocalizacao.js'
+import { formatarCoordenadaManual, posicaoCursorCoordenadaManual, validarCoordenadasManuais } from '../services/coordenadas.js'
+import { baixarRelatorioPDF, compartilharRelatorioPDF, estadoPdfAposInterpretacao, gerarRelatorioPDF } from '../services/relatorio.js'
 
 const metricFormatter = new Intl.NumberFormat('pt-BR', {
   minimumFractionDigits: 0,
@@ -152,28 +155,15 @@ function ResultCard({ label, value, unit, icon }) {
   )
 }
 
-function formatCoordinate(value) {
-  const normalized = String(value ?? '').replace(',', '.')
-  const negative = normalized.startsWith('-')
-  const cleaned = normalized.replace(/-/g, '').replace(/[^\d.]/g, '')
-  const decimalIndex = cleaned.indexOf('.')
-
-  if (decimalIndex === -1) {
-    return `${negative ? '-' : ''}${cleaned}`
-  }
-
-  const integerPart = cleaned.slice(0, decimalIndex)
-  const decimalPart = cleaned.slice(decimalIndex + 1).replace(/\./g, '')
-
-  return `${negative ? '-' : ''}${integerPart}.${decimalPart}`
-}
-
-function parseCoordinate(value) {
-  if (!value || value === '-' || value === '.' || value === '-.') {
-    return Number.NaN
-  }
-
-  return Number(value)
+function handleManualCoordinateChange(event, setCoordinate) {
+  const input = event.currentTarget
+  const value = input.value
+  const cursor = input.selectionStart ?? value.length
+  const formatted = formatarCoordenadaManual(value)
+  setCoordinate(formatted)
+  requestAnimationFrame(() => {
+    input.setSelectionRange(posicaoCursorCoordenadaManual(value, cursor), posicaoCursorCoordenadaManual(value, cursor))
+  })
 }
 
 const A11Y_STORAGE_KEY = 'lesolo:acessibilidade'
@@ -188,6 +178,7 @@ export default function Home({ user, onLogout, onUserUpdate }) {
   const [latitude, setLatitude] = useState('')
   const [longitude, setLongitude] = useState('')
   const [loading, setLoading] = useState(false)
+  const [locating, setLocating] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
   const [explanationLoading, setExplanationLoading] = useState(false)
@@ -199,6 +190,14 @@ export default function Home({ user, onLogout, onUserUpdate }) {
   const [temporaryRecord, setTemporaryRecord] = useState(null)
   const [duplicatePrompt, setDuplicatePrompt] = useState(null)
   const [accessibility, setAccessibility] = useState(loadAccessibility)
+  const [online, setOnline] = useState(navigator.onLine)
+  const [reportCategory, setReportCategory] = useState('bug')
+  const [reportDescription, setReportDescription] = useState('')
+  const [reportSending, setReportSending] = useState(false)
+  const [reportMessage, setReportMessage] = useState('')
+  const [pdfFile, setPdfFile] = useState(null)
+  const [pdfError, setPdfError] = useState('')
+  const [pdfMessage, setPdfMessage] = useState('')
 
   async function refreshHistory() {
     const [temporarios, permanentes] = await Promise.all([
@@ -232,6 +231,26 @@ export default function Home({ user, onLogout, onUserUpdate }) {
     document.documentElement.dataset.keyboardMode = accessibility.teclado ? 'quick' : 'normal'
     localStorage.setItem(A11Y_STORAGE_KEY, JSON.stringify(accessibility))
   }, [accessibility])
+
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine)
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update) }
+  }, [])
+
+  async function submitReport(event) {
+    event.preventDefault()
+    setReportMessage('')
+    if (reportSending) return
+    setReportSending(true)
+    try {
+      await enviarRelato({ categoria: reportCategory, pagina: 'painel/relatar-problema', descricao: reportDescription })
+      setReportDescription('')
+      setReportMessage('Relato enviado com sucesso.')
+    } catch (requestError) { setReportMessage(requestError.message) }
+    finally { setReportSending(false) }
+  }
 
   useEffect(() => {
     if (!accessibility.teclado) return
@@ -269,6 +288,9 @@ export default function Home({ user, onLogout, onUserUpdate }) {
     setLatitude('')
     setLongitude('')
     setResult(null)
+    setPdfFile(null)
+    setPdfError('')
+    setPdfMessage('')
     setTemporaryRecord(null)
     setExplanation(null)
     setDuplicatePrompt(null)
@@ -278,10 +300,19 @@ export default function Home({ user, onLogout, onUserUpdate }) {
     setAccessibility((current) => ({ ...current, [key]: value }))
   }
 
-  function openRecord(record) {
-    setLatitude(String(record.latitude)); setLongitude(String(record.longitude))
-    setResult({ altitude_m: record.altitude_m == null ? null : Number(record.altitude_m), declividade_percentual: record.declividade_percentual == null ? null : Number(record.declividade_percentual), tipo_solo: record.tipo_solo, aptidao_agricola: record.aptidao_agricola, status_consulta: record.status_consulta, dados_ausentes: record.dados_ausentes || [], falhas_fontes: record.falhas_fontes || [], dados_desatualizados: record.dados_desatualizados || [] })
-    setTemporaryRecord(null); setExplanation(null); setSideSelected('')
+  async function openRecord(record) {
+    setPanelError('')
+    setPdfFile(null)
+    setPdfError('')
+    setPdfMessage('')
+    try {
+      const salvo = await obterRegistro(record.id)
+      setLatitude(String(salvo.latitude)); setLongitude(String(salvo.longitude))
+      setResult({ id: salvo.id, status: salvo.status, latitude: Number(salvo.latitude), longitude: Number(salvo.longitude), altitude_m: salvo.altitude_m == null ? null : Number(salvo.altitude_m), declividade_percentual: salvo.declividade_percentual == null ? null : Number(salvo.declividade_percentual), tipo_solo: salvo.tipo_solo, aptidao_agricola: salvo.aptidao_agricola, status_consulta: salvo.status_consulta, data_consulta: salvo.data_consulta, dados_ausentes: salvo.dados_ausentes || [], falhas_fontes: salvo.falhas_fontes || [], dados_desatualizados: salvo.dados_desatualizados || [], explicacao_ia: salvo.explicacao_ia || null, fora_area_monitorada: salvo.fora_area_monitorada ?? null })
+      setTemporaryRecord(null); setExplanation(salvo.explicacao_ia || null); setExplanationError(''); setSideSelected('')
+    } catch (requestError) {
+      setPanelError(requestError.message || 'Não foi possível abrir o registro salvo.')
+    }
   }
 
   async function deleteRecord(record) {
@@ -305,29 +336,48 @@ export default function Home({ user, onLogout, onUserUpdate }) {
     event.preventDefault()
     setError('')
     setResult(null)
+    setPdfFile(null)
+    setPdfError('')
+    setPdfMessage('')
     setExplanationError('')
     setExplanation(null)
     setDuplicatePrompt(null)
 
-    const parsedLatitude = parseCoordinate(latitude)
-    const parsedLongitude = parseCoordinate(longitude)
-
-    if (!Number.isFinite(parsedLatitude) || !Number.isFinite(parsedLongitude)) {
-      setError('Informe uma latitude e uma longitude válidas.')
+    let coordenadas
+    try {
+      coordenadas = validarCoordenadasManuais(latitude, longitude)
+    } catch (validationError) {
+      setError(validationError.message)
       return
     }
 
-    if (parsedLatitude < -90 || parsedLatitude > 90) {
-      setError('A latitude deve estar entre -90 e 90.')
+    await executarConsulta(coordenadas)
+  }
+
+  async function handleUseCurrentLocation() {
+    setError('')
+    setResult(null)
+    setPdfFile(null)
+    setPdfError('')
+    setPdfMessage('')
+    setExplanation(null)
+    setExplanationError('')
+    setDuplicatePrompt(null)
+    if (typeof window !== 'undefined' && !window.isSecureContext && window.location?.hostname !== 'localhost' && window.location?.hostname !== '127.0.0.1') {
+      setError('O navegador exige uma conexão segura (HTTPS) para acessar a localização. Informe as coordenadas manualmente.')
       return
     }
-
-    if (parsedLongitude < -180 || parsedLongitude > 180) {
-      setError('A longitude deve estar entre -180 e 180.')
-      return
+    setLocating(true)
+    try {
+      const coordenadas = await obterLocalizacaoAtual()
+      setLatitude(String(coordenadas.latitude))
+      setLongitude(String(coordenadas.longitude))
+      await executarConsulta(coordenadas)
+    } catch (locationError) {
+      setError(locationError.message || 'Não foi possível obter a localização. Informe as coordenadas manualmente.')
+    } finally {
+      setLocating(false)
     }
-
-    await executarConsulta({ latitude: parsedLatitude, longitude: parsedLongitude })
   }
 
   async function executarConsulta(coordenadas, decisao = {}) {
@@ -335,6 +385,7 @@ export default function Home({ user, onLogout, onUserUpdate }) {
     try {
       const data = await consultarCoordenada(coordenadas, decisao)
       setResult(data)
+      setExplanation(data.explicacao_ia || null)
       setTemporaryRecord(data.id && data.status === 'TEMPORARIO' ? { id: data.id } : null)
       setDuplicatePrompt(null)
     } catch (requestError) {
@@ -357,15 +408,24 @@ export default function Home({ user, onLogout, onUserUpdate }) {
   }
 
   async function handleExplain() {
-    if (!result) return
+    if (!result?.id || !online) {
+      setExplanationError('Conecte-se à internet para gerar a interpretação.')
+      return
+    }
+    if (explanation) return
 
     setExplanationError('')
     setExplanation(null)
     setExplanationLoading(true)
 
     try {
-      const data = await solicitarExplicacao(result)
+      const data = await solicitarExplicacao(result.id)
       setExplanation(data)
+      setResult((atual) => atual ? { ...atual, explicacao_ia: data } : atual)
+      const estadoPdf = estadoPdfAposInterpretacao()
+      setPdfFile(estadoPdf.pdfFile)
+      setPdfError(estadoPdf.pdfError)
+      setPdfMessage(estadoPdf.pdfMessage)
     } catch (requestError) {
       setExplanationError(
         requestError.message || 'Não foi possível gerar a explicação.',
@@ -375,6 +435,63 @@ export default function Home({ user, onLogout, onUserUpdate }) {
     }
   }
 
+  function handleGeneratePdf() {
+    setPdfError('')
+    setPdfMessage('')
+    if (!online) {
+      setPdfError('Conecte-se à internet para gerar o relatório PDF.')
+      return
+    }
+    try {
+      const blob = gerarRelatorioPDF({
+        resultado: result,
+        latitude,
+        longitude,
+        explicacao: explanation || result?.explicacao_ia,
+      })
+      const nomeArquivo = `lesolo-consulta-${new Date(result.data_consulta || Date.now()).toISOString().slice(0, 10)}.pdf`
+      const arquivo = typeof File === 'function'
+        ? new File([blob], nomeArquivo, { type: 'application/pdf' })
+        : blob
+      setPdfFile({ arquivo, blob, nomeArquivo })
+      setPdfMessage('PDF gerado com os dados armazenados nesta consulta.')
+    } catch (requestError) {
+      setPdfError(requestError.message || 'Não foi possível gerar o PDF.')
+    }
+  }
+
+  function handleDownloadPdf() {
+    if (!pdfFile) return
+    baixarRelatorioPDF(pdfFile.blob, pdfFile.nomeArquivo)
+    setPdfMessage('Arquivo baixado. Você pode compartilhá-lo pelo dispositivo.')
+  }
+
+  async function handleSharePdf() {
+    if (!pdfFile) return
+    setPdfError('')
+    try {
+      const resultadoCompartilhamento = await compartilharRelatorioPDF(pdfFile.arquivo, pdfFile.nomeArquivo)
+      setPdfMessage(resultadoCompartilhamento === 'compartilhado'
+        ? 'PDF compartilhado.'
+        : 'PDF baixado. Compartilhe-o externamente pelo dispositivo ou navegador.')
+    } catch (requestError) {
+      if (requestError.name === 'AbortError') {
+        setPdfMessage('Compartilhamento cancelado.')
+      } else {
+        setPdfError(requestError.message || 'Não foi possível compartilhar o PDF.')
+      }
+    }
+  }
+
+  const pdfPendente = result?.status === 'PENDENTE' || result?.status_consulta === 'PENDENTE'
+
+  const explanationCanBeGenerated = Boolean(result?.id && [
+    result.altitude_m,
+    result.declividade_percentual,
+    result.tipo_solo,
+    result.aptidao_agricola,
+  ].some((value) => value !== null && value !== undefined && value !== ''))
+
   return (
     <div className="painel">
       <header className="painel-header">
@@ -382,19 +499,28 @@ export default function Home({ user, onLogout, onUserUpdate }) {
       </header>
 
       <main className="painel-body" aria-live={accessibility.leitores ? 'polite' : undefined}>
+        {!online && <p className="offline-notice" role="status">Sem conexão. Consultas, histórico e relatos precisam do servidor; a interface básica segue disponível.</p>}
         {panelError && <div role="alert"><ErrorMessage>{panelError}</ErrorMessage></div>}
         {sideSelected === 'historico' && <Registros records={history} onOpen={openRecord} onDelete={deleteRecord} onSave={async (record) => { try { await salvarRegistro(record.id); await refreshHistory() } catch (e) { setPanelError(e.message) } }} onClear={clearHistory} onBack={() => handleSideSelect('painel')} />}
         {sideSelected === 'perfil' && <Perfil user={user} preferences={preferences} onPreference={changePreference} onOpenAccountSettings={openAccountSettings} onOpenAccessibility={onOpenAccessibility} onBack={() => handleSideSelect('painel')} />}
         {sideSelected === 'config-conta' && <EditarConta user={user} onUpdated={onUserUpdate} onOpenCloseAccount={() => setSideSelected('fechar-conta')} onBack={() => setSideSelected('perfil')} />}
         {sideSelected === 'fechar-conta' && <FecharConta onBack={() => setSideSelected('config-conta')} />}
         {sideSelected === 'acessibilidade' && <Acessibilidade preferences={{ ...accessibility, tema: preferences?.tema || 'escuro', alto_contraste: Boolean(preferences?.alto_contraste) }} onToggle={toggleAccessibility} onTheme={(tema) => changePreference({ tema })} onContrast={(alto_contraste) => changePreference({ alto_contraste })} onBack={() => setSideSelected('perfil')} />}
-        {(sideSelected === 'sobre' || sideSelected === 'como-funciona' || sideSelected === 'erro') && <section className="location-section"><h1 className="location-section__title">{sideSelected === 'sobre' ? 'Sobre o Lê Solo' : sideSelected === 'como-funciona' ? 'Como funciona' : 'Reportar problema'}</h1><p>{sideSelected === 'sobre' ? 'Aplicação para consulta de informações relacionadas à aptidão agrícola das terras.' : sideSelected === 'como-funciona' ? 'Informe latitude e longitude para consultar altitude, declividade, tipo de solo e aptidão agrícola disponíveis para o local.' : 'Para relatar um problema, informe as coordenadas consultadas e a mensagem de erro exibida ao responsável pelo projeto.'}</p></section>}
-        <section className="location-section" aria-labelledby="location-title" style={{ display: sideSelected ? 'none' : undefined }}>
+        {(sideSelected === 'sobre' || sideSelected === 'como-funciona') && <section className="location-section"><h1 className="location-section__title">{sideSelected === 'sobre' ? 'Sobre o Lê Solo' : 'Como funciona'}</h1><p>{sideSelected === 'sobre' ? 'Aplicação para consulta de informações relacionadas à aptidão agrícola das terras.' : 'Informe latitude e longitude para consultar altitude, declividade, tipo de solo e aptidão agrícola disponíveis para o local.'}</p></section>}
+        {sideSelected === 'erro' && <section className="location-section"><h1 className="location-section__title">Relatar problema</h1><form className="location-form" onSubmit={submitReport}><label className="location-field">Categoria<select value={reportCategory} onChange={(event) => setReportCategory(event.target.value)}><option value="bug">Falha no sistema</option><option value="dados">Dados da consulta</option><option value="acessibilidade">Acessibilidade</option><option value="outro">Outro</option></select></label><label className="location-field">Página ou funcionalidade<input value="Painel / Relatar problema" readOnly /></label><label className="location-field">Descrição<textarea required minLength={10} maxLength={5000} value={reportDescription} onChange={(event) => setReportDescription(event.target.value)} /></label><Button type="submit" disabled={reportSending || !online || reportDescription.trim().length < 10}>{reportSending ? 'Enviando...' : 'Enviar relato'}</Button>{reportMessage && <p role="status">{reportMessage}</p>}<p>O relato será associado à sua conta e registrado com data e horário do servidor.</p></form></section>}
+        <section className={`location-section${sideSelected ? ' location-section--hidden' : ''}`} aria-labelledby="location-title">
+          <div className={`dashboard-layout${result ? ' dashboard-layout--results' : ''}`}>
+          <section className="dashboard-left-area" aria-label="Consulta e mapa">
+          <section className="dashboard-query" aria-label="Consulta geográfica">
           <h1 id="location-title" className="location-section__title">
             Localização atual
           </h1>
 
-          <form className="location-form" onSubmit={handleSubmit} aria-busy={loading}>
+          <form className="location-form" onSubmit={handleSubmit} aria-busy={loading || locating}>
+            <Button variant="secondary" type="button" disabled={loading || locating || Boolean(duplicatePrompt)} onClick={handleUseCurrentLocation}>
+              {locating ? 'Obtendo localização...' : 'Usar minha localização atual'}
+            </Button>
+            <p className="location-hint">O navegador solicitará permissão. Você também pode inserir as coordenadas abaixo.</p>
             <div className="location-section__fields">
               <label className="location-field" htmlFor="latitude">
                 <span className="location-field__label">Latitude</span>
@@ -405,8 +531,8 @@ export default function Home({ user, onLogout, onUserUpdate }) {
                   inputMode="decimal"
                   value={latitude}
                   placeholder="Inserir valor"
-                  disabled={loading || Boolean(duplicatePrompt)}
-                  onChange={(event) => setLatitude(formatCoordinate(event.target.value))}
+                  disabled={loading || locating || Boolean(duplicatePrompt)}
+                  onChange={(event) => handleManualCoordinateChange(event, setLatitude)}
                 />
               </label>
 
@@ -419,13 +545,13 @@ export default function Home({ user, onLogout, onUserUpdate }) {
                   inputMode="decimal"
                   value={longitude}
                   placeholder="Inserir valor"
-                  disabled={loading || Boolean(duplicatePrompt)}
-                  onChange={(event) => setLongitude(formatCoordinate(event.target.value))}
+                  disabled={loading || locating || Boolean(duplicatePrompt)}
+                  onChange={(event) => handleManualCoordinateChange(event, setLongitude)}
                 />
               </label>
             </div>
 
-            <Button variant="primary" type="submit" disabled={loading || Boolean(duplicatePrompt)}>
+            <Button variant="primary" type="submit" disabled={loading || locating || Boolean(duplicatePrompt)}>
               {loading ? 'Consultando...' : 'Consultar'}
             </Button>
           </form>
@@ -447,11 +573,18 @@ export default function Home({ user, onLogout, onUserUpdate }) {
               <ErrorMessage>{error}</ErrorMessage>
             </div>
           )}
+          </section>
+
+          {result && <section className="dashboard-map-area" aria-label="Mapa da consulta">
+            <section className="map-panel" aria-labelledby="map-title"><h2 id="map-title">Localização consultada</h2><iframe title={`Mapa OpenStreetMap em ${latitude}, ${longitude}`} loading="lazy" src={`https://www.openstreetmap.org/export/embed.html?bbox=${Number(longitude)-0.01}%2C${Number(latitude)-0.01}%2C${Number(longitude)+0.01}%2C${Number(latitude)+0.01}&layer=mapnik&marker=${latitude}%2C${longitude}`} /><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors — licença ODbL</a></section>
+          </section>}
+          </section>
+
           {result && (
             <>
-              {temporaryRecord && <Button variant="success" type="button" onClick={async () => { try { await salvarRegistro(temporaryRecord.id); setTemporaryRecord(null); await refreshHistory(); setSideSelected('historico') } catch(e) { setPanelError(e.message) } }}>Salvar consulta no histórico</Button>}
-              {result.status_consulta === 'PARCIAL' && <p role="status">Consulta parcial. Não foram obtidos: {(result.dados_ausentes || []).map((key) => geographicLabels[key] || key).join(', ') || 'dados não identificados'}.{result.falhas_fontes?.length ? ` Falha nas fontes: ${result.falhas_fontes.map((key) => geographicLabels[key] || key).join(', ')}.` : ''}</p>}
-              {result.status_consulta === 'SEM_RESULTADOS' && <p role="status">{result.falhas_fontes?.length ? `Não foi possível obter resultados. Falha nas fontes: ${result.falhas_fontes.map((key) => geographicLabels[key] || key).join(', ')}.` : 'As fontes consultadas não retornaram dados para estas coordenadas.'}</p>}
+              <section className="dashboard-results-area" aria-label="Resultados da consulta">
+              {result.status_consulta === 'PARCIAL' && <p role="status">Consulta parcial. {result.fora_area_monitorada === false ? 'A localização está dentro da área monitorada. ' : ''}Não foram obtidos: {(result.dados_ausentes || []).map((key) => geographicLabels[key] || key).join(', ') || 'dados não identificados'}.{result.falhas_fontes?.length ? ` Falha nas fontes: ${result.falhas_fontes.map((key) => geographicLabels[key] || key).join(', ')}.` : ''}</p>}
+              {result.status_consulta === 'SEM_RESULTADOS' && <p role="status">{result.fora_area_monitorada === true ? 'A localização está fora da cobertura geográfica monitorada; não há dados disponíveis para este ponto.' : result.fora_area_monitorada === false ? 'A localização está dentro da cobertura monitorada, mas as fontes não retornaram dados para este ponto.' : result.falhas_fontes?.length ? `Não foi possível obter resultados. Falha nas fontes: ${result.falhas_fontes.map((key) => geographicLabels[key] || key).join(', ')}.` : 'As fontes consultadas não retornaram dados para estas coordenadas.'}</p>}
               <section className="results-grid" aria-label="Resultados geoespaciais">
                 <ResultCard
                   label="Altitude (MDE)"
@@ -476,19 +609,17 @@ export default function Home({ user, onLogout, onUserUpdate }) {
                   icon="agriculture"
                 />
               </section>
+              </section>
 
               <section className="explanation-panel" aria-labelledby="explanation-title">
                 <h2 id="explanation-title" className="explanation-panel__title">
                   Interpretação dos resultados
                 </h2>
-                <Button
-                  variant="primary"
-                  type="button"
-                  disabled={explanationLoading}
-                  onClick={handleExplain}
-                >
-                  {explanationLoading ? 'Gerando explicação...' : 'Gerar explicação'}
-                </Button>
+                {!explanation && <>
+                  <p>A interpretação ainda não foi gerada.</p>
+                  {!online && <p role="status">Conecte-se à internet para gerar a interpretação.</p>}
+                  {online && !explanationCanBeGenerated && <p role="status">A consulta não possui dados geográficos para interpretar.</p>}
+                </>}
 
                 {explanationLoading && (
                   <p role="status">A IA está analisando os resultados e as referências técnicas.</p>
@@ -533,9 +664,20 @@ export default function Home({ user, onLogout, onUserUpdate }) {
                     )}
                   </div>
                 )}
+                {!online && <p role="status">A geração do relatório PDF requer conexão com a internet.</p>}
+                {pdfPendente && <p role="status">Consultas pendentes não podem ser exportadas em PDF.</p>}
+                {pdfError && <div role="alert"><ErrorMessage>{pdfError}</ErrorMessage></div>}
+                {pdfMessage && <p role="status">{pdfMessage}</p>}
+                <div className="explanation-actions">
+                  {!explanation && <Button variant="primary" type="button" disabled={explanationLoading || !online || !explanationCanBeGenerated} onClick={handleExplain}>{explanationLoading ? 'Gerando explicação...' : 'Gerar interpretação com IA'}</Button>}
+                  {!pdfFile && <Button variant="secondary" type="button" disabled={!online || pdfPendente || !result.id} onClick={handleGeneratePdf}>Gerar relatório PDF</Button>}
+                  {pdfFile && <div className="report-actions"><Button variant="secondary" type="button" onClick={handleSharePdf}>Compartilhar PDF</Button><Button variant="secondary" type="button" onClick={handleDownloadPdf}>Baixar PDF</Button></div>}
+                  {temporaryRecord && <Button variant="success" type="button" onClick={async () => { try { await salvarRegistro(temporaryRecord.id); setTemporaryRecord(null); await refreshHistory(); setSideSelected('historico') } catch(e) { setPanelError(e.message) } }}>Salvar consulta no histórico</Button>}
+                </div>
               </section>
             </>
           )}
+          </div>
         </section>
       </main>
 

@@ -6,11 +6,15 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test",
+    "generate:pwa-assets": "pwa-assets-generator --preset minimal-2023 public/favicon.svg"
   },
   "devDependencies": {
+    "@vite-pwa/assets-generator": "^2.0.0",
     "@vitejs/plugin-react": "^6.1.1",
-    "vite": "^8.2.2"
+    "vite": "^8.4.1",
+    "vite-plugin-pwa": "^2.0.0"
   },
   "dependencies": {
     "react": "^19.3.0",
